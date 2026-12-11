@@ -1429,9 +1429,11 @@ func TestDMReplyVerifyTriggersPromptAndRetryCallback(t *testing.T) {
 	a := withRoots(&app{pages: []*page{stub("推荐", 1)}, posted: make(chan func(), 8)})
 	d := &dms{open: 0, chats: []dy.Chat{{ID: "single", ShortID: 1, Peer: dy.User{Name: "甲"}}}}
 	a.dms = d
-	a.loginOpen = true
-	a.login = login{verify: true, stop: func() {}}
+	started := make(chan struct{})
+	release := make(chan struct{})
 	a.sendDM = func(_ dy.Chat, _ string) (dy.Message, error) {
+		close(started)
+		<-release
 		return dy.Message{}, dy.ErrVerify
 	}
 	tt := newTester(a)
@@ -1443,10 +1445,15 @@ func TestDMReplyVerifyTriggersPromptAndRetryCallback(t *testing.T) {
 	if err := tt.Click("发送私信"); err != nil {
 		t.Fatal(err)
 	}
+	<-started
+	a.loginOpen = true
+	a.login = login{verify: true, stop: func() {}}
+	close(release)
 	waitFor(t, a, tt, func() bool { return d.sendError != "" })
 	if d.draft != "你好" || d.sendError != "需要完成验证，验证后请再点发送" || len(a.login.retry) != 1 {
 		t.Fatalf("verify state: draft = %q, error = %q, retries = %d", d.draft, d.sendError, len(a.login.retry))
 	}
+	a.loginOpen = false
 	a.login.retry[0].run()
 	tt.Frame()
 	if d.sendError != "验证已完成，请再点发送" || !tt.HasText("验证已完成，请再点发送") {
